@@ -123,6 +123,14 @@ export class FogSystem {
     this._time += delta
 
     this._systems.forEach((sys) => {
+      // Skip systems that aren't drawing anything. vibes.js fades fog via
+      // material.opacity (see setOpacity) and some vibes take it to zero —
+      // without this we'd still pay ~1000 trig ops plus a full position-buffer
+      // re-upload every frame for particles nobody can see. Frozen particles
+      // resume from where they stopped when the fog fades back in.
+      const mat = sys.points.material
+      if (!sys.points.visible || (mat && mat.opacity <= 0.001)) return
+
       const pos   = sys.positions
       const count = pos.length / 3
 

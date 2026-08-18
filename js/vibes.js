@@ -1316,12 +1316,17 @@ export const getComposer = () => _composer
 export function updateVibes(delta) {
   _rain?.update(delta)
   if (_refs?.scanPass) _refs.scanPass.uniforms.time.value += delta
-  if (_auroraOverlay?.visible && _auroraMat)
+  // Aurora uniforms only matter while the overlay is actually being drawn.
+  // The camera-matrix copies used to sit in their own `if (_refs?.camera)`
+  // block outside this guard, so they ran every frame even with the overlay
+  // hidden — and threw on every frame if _auroraMat was never built.
+  if (_auroraOverlay?.visible && _auroraMat) {
     _auroraMat.uniforms.time.value += delta
-  if (_refs?.camera) {
+    if (_refs?.camera) {
       _auroraMat.uniforms.projMatInv.value.copy(_refs.camera.projectionMatrixInverse)
       _auroraMat.uniforms.camWorldMat.value.copy(_refs.camera.matrixWorld)
     }
+  }
 }
 
 /** Expose vibe metadata (label, fx flags) — useful for UI. */

@@ -62,6 +62,14 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
 renderer.setSize(window.innerWidth, window.innerHeight)
 renderer.shadowMap.enabled = true
 renderer.shadowMap.type    = THREE.PCFSoftShadowMap
+// The composer draws the scene more than once per frame (bloom pass + final
+// pass, plus OutlinePass's depth and mask passes when a vibe enables it). With
+// autoUpdate left on, the 2048² PCFSoft shadow map is regenerated on every one
+// of those. The wheel spins, so shadows do need refreshing every frame — but
+// once, not 2–4×. The animation loop sets needsUpdate; Three clears it after
+// the frame's first render.
+renderer.shadowMap.autoUpdate  = false
+renderer.shadowMap.needsUpdate = true
 renderer.toneMapping       = THREE.ACESFilmicToneMapping
 renderer.toneMappingExposure = 1.2
 renderer.outputColorSpace  = THREE.SRGBColorSpace
@@ -728,6 +736,11 @@ async function init() {
 
       // Vibes per-frame tick — rain particles + scanline time uniform
       updateVibes(delta)
+
+      // Refresh the shadow map exactly once per frame. shadowMap.autoUpdate is
+      // off (see renderer setup) so the composer's multiple scene renders reuse
+      // this one result instead of rebuilding it each pass.
+      renderer.shadowMap.needsUpdate = true
 
       // Render — vibes composer if available (adds vibe-specific post fx),
       // otherwise postRender (setupPostProcessing's bloom composer).
