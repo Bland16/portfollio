@@ -11,6 +11,17 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { applyItemGlow } from './materials.js'
 import { isDevModeActive } from './devmode.js'
 
+// Item GLBs keyed by path, shared across every cabin entry. Without this each
+// entry re-downloaded and re-parsed the same models — 4.5 MB for
+// physical-projects, every single time the cabin was opened.
+//
+// The loaded scene object is reused directly rather than cloned: every glb path
+// in config.js is unique to one item, and only one cabin is open at a time, so
+// the object is never needed in two places at once. spawnItems() re-applies
+// position/rotation/scale on each spawn, which matters because inspect rotation
+// and the idle bob both mutate the object in place.
+const _glbCache = new Map()
+
 const CABIN_GLOW_COLORS = {
   'digital-projects':  '#F4A7B9',
   'physical-projects': '#F9C8A0',
@@ -45,6 +56,7 @@ export class InspectSystem {
     this.activeItems = []
     this._lights     = []
     this._pulseT     = 0
+    this._spawnToken = 0   // bumped by spawnItems/clearItems to void stale loads
     this.hoveredItem = null
     this.raycaster   = new THREE.Raycaster()
     this.mouse       = new THREE.Vector2()
@@ -143,6 +155,14 @@ export class InspectSystem {
     const config    = cabin.config
     const glowColor = CABIN_GLOW_COLORS[config.id] || '#FFD700'
 
+    // Guards against a stale load landing after the visitor has already left
+    // for another cabin — spawnItems() is called un-awaited from main.js, so
+    // two runs can overlap.
+    const token = ++this._spawnToken
+
+    // Resolve seat placement up front. Synchronous and cheap, and it lets us
+    // drop items with a missing seat before paying to download their GLB.
+    const planned = []
     for (const itemConfig of config.items) {
       const seatKey   = itemConfig.seat === 'left'
         ? 'cabin_chair_left_seat'
@@ -162,34 +182,61 @@ export class InspectSystem {
       seatWorld.y += oy
       seatWorld.z += oz
 
-      try {
-        const gltf = await this._loadGLB(itemConfig.glb)
-        const root = gltf.scene
-
-        applyItemGlow(root, glowColor)
-
-        root.position.copy(seatWorld)
-        root.scale.setScalar(itemConfig.scale ?? 1.0)
-        root.rotation.y = itemConfig.rotationY ?? 0   // ← add this
-        root.userData.itemConfig = itemConfig
-        root.userData.glowColor  = glowColor
-        root.userData.isItem     = true
-
-        this.scene.add(root)
-        this.activeItems.push(root)
-
-        const light = new THREE.PointLight(glowColor, 0.4, 15)
-        light.position.copy(seatWorld)
-        this.scene.add(light)
-        this._lights.push(light)
-
-      } catch (err) {
-        console.error(`[Inspect] Failed to load ${itemConfig.glb}:`, err)
-      }
+      planned.push({ itemConfig, seatWorld })
     }
+
+    // Fetch every item at once. This used to be an `await` inside the loop, so
+    // a 6-item cabin meant 6 sequential round trips before the last model
+    // appeared (physical-projects is ~4.5 MB of uncompressed GLB).
+    const loaded = await Promise.all(planned.map(p =>
+      this._loadGLB(p.itemConfig.glb).catch(err => {
+        console.error(`[Inspect] Failed to load ${p.itemConfig.glb}:`, err)
+        return null
+      })
+    ))
+
+    if (token !== this._spawnToken) return   // visitor moved on; drop this batch
+
+    // Everything below runs without an await, so all of it lands in a single
+    // frame. That matters for the lights: Three rebuilds every material's
+    // shader program when the scene's light COUNT changes, and it does that at
+    // render time. Adding lights one at a time with a load awaited in between
+    // meant a render — and so a full-scene shader recompile — per item.
+    const lights = []
+
+    planned.forEach((p, i) => {
+      const gltf = loaded[i]
+      if (!gltf) return
+
+      const { itemConfig, seatWorld } = p
+      const root = gltf.scene
+
+      applyItemGlow(root, glowColor)
+
+      root.position.copy(seatWorld)
+      root.scale.setScalar(itemConfig.scale ?? 1.0)
+      // Full reset, not just Y: these objects are cached and reused, and both
+      // arrow-key inspect and the idle bob mutate rotation in place.
+      root.rotation.set(0, itemConfig.rotationY ?? 0, 0)
+      root.userData.itemConfig = itemConfig
+      root.userData.glowColor  = glowColor
+      root.userData.isItem     = true
+
+      this.scene.add(root)
+      this.activeItems.push(root)
+
+      const light = new THREE.PointLight(glowColor, 0.4, 15)
+      light.position.copy(seatWorld)
+      lights.push(light)
+    })
+
+    for (const light of lights) this.scene.add(light)
+    this._lights = lights
   }
 
   clearItems() {
+    // Void any in-flight spawn so its items can't land in an empty cabin.
+    this._spawnToken++
     this.activeItems.forEach(item => this.scene.remove(item))
     this._lights.forEach(light => this.scene.remove(light))
     this.activeItems = []
@@ -298,8 +345,18 @@ export class InspectSystem {
   } 
 
   _loadGLB(path) {
-    return new Promise((resolve, reject) => {
+    const cached = _glbCache.get(path)
+    if (cached) return cached
+
+    const pending = new Promise((resolve, reject) => {
       this.loader.load(path, resolve, undefined, reject)
+    }).catch(err => {
+      // Don't poison the cache — a transient failure should stay retryable.
+      _glbCache.delete(path)
+      throw err
     })
+
+    _glbCache.set(path, pending)
+    return pending
   }
 }

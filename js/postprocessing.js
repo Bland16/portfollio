@@ -129,20 +129,32 @@ export function setupPostProcessing({ renderer, scene, camera }) {
 
   // ── DARK MATERIAL for non-bloomed objects ─────────────────
   const darkMaterial = new THREE.MeshBasicMaterial({ color: 'black' })
-  const materialStore = {}
+
+  // Flat [mesh, originalMaterial, mesh, originalMaterial, ...] pairs recorded
+  // by the darken traverse and played back by restoreMaterials().
+  //
+  // This replaces a uuid-keyed object with add/delete on every mesh every
+  // frame (hidden-class churn + GC pressure) AND a second full scene.traverse()
+  // to undo the swap. One traverse, no per-frame allocation: swapped.length = 0
+  // keeps the backing store so the array stops growing after a few frames.
+  //
+  // Deliberately not a cached mesh list — the scene graph changes at runtime
+  // (cabins, lazily-loaded inspect objects, the aurora overlay), so a cache
+  // would go stale and strand objects in darkMaterial.
+  const swapped = []
 
   function darkenNonBloomed(obj) {
     if (obj.isMesh && !bloomLayer.test(obj.layers)) {
-      materialStore[obj.uuid] = obj.material
+      swapped.push(obj, obj.material)
       obj.material = darkMaterial
     }
   }
 
-  function restoreMaterials(obj) {
-    if (materialStore[obj.uuid]) {
-      obj.material = materialStore[obj.uuid]
-      delete materialStore[obj.uuid]
+  function restoreMaterials() {
+    for (let i = swapped.length - 2; i >= 0; i -= 2) {
+      swapped[i].material = swapped[i + 1]
     }
+    swapped.length = 0
   }
 
   // ── RENDER FUNCTION ───────────────────────────────────────
@@ -155,7 +167,7 @@ export function setupPostProcessing({ renderer, scene, camera }) {
     try {
       bloomComposer.render()
     } finally {
-      scene.traverse(restoreMaterials)
+      restoreMaterials()
     }
     // Guard the final pass too — an OutlinePass/ShaderPass error must not
     // kill the animation loop or leave scene state half-applied.

@@ -87,6 +87,11 @@ function _injectStyles() {
 }
 
 
+// Scratch quaternion reused by update() — it runs once per label per frame,
+// so allocating inside the loop was handing the GC a steady stream of garbage.
+const _q = new THREE.Quaternion()
+
+
 // ─────────────────────────────────────────────────────────────
 // LABEL SYSTEM CLASS
 // ─────────────────────────────────────────────────────────────
@@ -161,11 +166,17 @@ export class LabelSystem {
 
   // ── UPDATE (call every frame) ────────────────────────────────
   update() {
+    // Hidden labels still cost a full CSS3DRenderer pass, which traverses the
+    // entire scene graph and writes matrix3d strings into the DOM (forcing a
+    // style recalc). setVisible(false) only zeroes opacity, so guard here.
+    // Safe to skip: setVisible(true) is always followed by an update() before
+    // the browser's next paint, so no stale transform is ever shown.
+    if (!this._visible) return
+
     for (const { cssObj } of this.labels) {
       // Counter-rotate so the label stays upright in world space
-      const q = new THREE.Quaternion()
-      cssObj.parent.getWorldQuaternion(q)
-      cssObj.quaternion.copy(q.invert())
+      cssObj.parent.getWorldQuaternion(_q)
+      cssObj.quaternion.copy(_q.invert())
     }
     this.renderer.render(this.scene, this.camera)
   }

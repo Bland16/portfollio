@@ -215,6 +215,7 @@ export const CABINS = [
           'blender',
           'teamwork',
           'problem-solving',
+          'interviews',
         ],
         pdfExport: {
           hardware: true,
@@ -301,6 +302,7 @@ export const CABINS = [
           'prompt-engineering',
           'ui-design',
           'problem-solving',
+          'interviews',
         ],
         pdfExport: {
           software: false,
@@ -339,6 +341,7 @@ export const CABINS = [
           'fusion-360',
           'cad',
           '3d-printing',
+          'interviews',
         ],
         pdfExport: {
           hardware: true,
@@ -521,6 +524,7 @@ export const CABINS = [
         'communication',
         'adobe-illustrator',
         'laser-cutting',
+        'interviews',
       ],
       pdfExport: {
         hardware: true,
@@ -635,7 +639,7 @@ export const CABINS = [
         'teamwork',
         'communication',
         'problem-solving',
-        
+        'interviews'
       ],
       pdfExport: {
         hardware: 'flagship',
@@ -1012,6 +1016,9 @@ export const SKILLS = {
   'leadership':       { label: 'Leadership',           category: 'soft',        level: 3 },
   'event-planning':   { label: 'Event Planning',       category: 'soft',        level: 3 },
   'public-speaking':  { label: 'Public Speaking',      category: 'soft',        level: 3 },
+  'interviews':       { label: 'User Interviews',      category: 'soft',        level: 3 },
+
+  
 
 }
 export const ABOUT_ME = {
